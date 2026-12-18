@@ -1,6 +1,6 @@
+const SPREADSHEET_ID = "11ctmyFi3VzYaC_Ve2ApWBeO3H-HdCVAkJNgK8ux5zoU";
+const DRIVE_FOLDER_ID = "10_I6wO9gpmA4qudi6JFt4DKcp3ITjl1s";
 const CONFIG_KEYS = {
-  spreadsheetId: "SPREADSHEET_ID",
-  folderId: "DRIVE_FOLDER_ID",
   ownerPin: "OWNER_PIN",
 };
 const RECEIPT_HEADERS = [
@@ -25,23 +25,33 @@ function setupStorage() {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    const properties = PropertiesService.getScriptProperties();
-    let spreadsheetId = properties.getProperty(CONFIG_KEYS.spreadsheetId);
-    if (!spreadsheetId) {
-      const spreadsheet = SpreadsheetApp.create("42nd SSG Acknowledgement Receipt Log");
-      const sheet = spreadsheet.getSheets()[0];
-      sheet.setName("Receipts");
-      sheet.getRange(1, 1, 1, RECEIPT_HEADERS.length).setValues([RECEIPT_HEADERS]);
-      sheet.setFrozenRows(1);
-      spreadsheetId = spreadsheet.getId();
-      properties.setProperty(CONFIG_KEYS.spreadsheetId, spreadsheetId);
+    const spreadsheet = SpreadsheetApp.openById(SPREADSHEET_ID);
+    DriveApp.getFolderById(DRIVE_FOLDER_ID);
+
+    let sheet = spreadsheet.getSheetByName("Receipts");
+    if (!sheet) {
+      const sheets = spreadsheet.getSheets();
+      const first = sheets[0];
+      if (sheets.length === 1 && first.getLastRow() === 0) {
+        first.setName("Receipts");
+        sheet = first;
+      } else {
+        sheet = spreadsheet.insertSheet("Receipts");
+      }
     }
 
-    let folderId = properties.getProperty(CONFIG_KEYS.folderId);
-    if (!folderId) {
-      const folder = DriveApp.createFolder("42nd SSG Receipt Documents");
-      folderId = folder.getId();
-      properties.setProperty(CONFIG_KEYS.folderId, folderId);
+    if (sheet.getLastRow() === 0) {
+      sheet.getRange(1, 1, 1, RECEIPT_HEADERS.length).setValues([RECEIPT_HEADERS]);
+      sheet.setFrozenRows(1);
+    } else {
+      const existingHeaders = sheet.getRange(1, 1, 1, RECEIPT_HEADERS.length).getValues()[0];
+      if (RECEIPT_HEADERS.some(function (header, index) {
+        return String(existingHeaders[index] || "").trim() !== header;
+      })) {
+        throw new Error(
+          "The Receipts tab already has different headers. Back up its contents, then create or clear a Receipts tab and run setupStorage() again."
+        );
+      }
     }
   } finally {
     lock.releaseLock();
@@ -90,12 +100,13 @@ function assertOwner_(token) {
 }
 
 function sheet_() {
-  const spreadsheetId = PropertiesService.getScriptProperties()
-    .getProperty(CONFIG_KEYS.spreadsheetId);
-  if (!spreadsheetId) throw new Error("Run setupStorage() before using the website.");
-  const sheet = SpreadsheetApp.openById(spreadsheetId).getSheetByName("Receipts");
+  const sheet = SpreadsheetApp.openById(SPREADSHEET_ID).getSheetByName("Receipts");
   if (!sheet) throw new Error("The Receipts sheet is missing.");
   return sheet;
+}
+
+function uploadFolder_() {
+  return DriveApp.getFolderById(DRIVE_FOLDER_ID);
 }
 
 function publicReceipts() {
@@ -209,10 +220,7 @@ function saveReceipt(payload, token) {
         mimeType,
         String(document.name || "receipt-document").slice(0, 120)
       );
-      const folder = DriveApp.getFolderById(
-        PropertiesService.getScriptProperties().getProperty(CONFIG_KEYS.folderId)
-      );
-      const file = folder.createFile(blob);
+      const file = uploadFolder_().createFile(blob);
       createdFiles.push(file);
       return {
         id: file.getId(),

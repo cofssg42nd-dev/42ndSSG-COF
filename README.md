@@ -8,14 +8,14 @@ The GitHub Pages build is device-local. To publish owner uploads publicly across
 2. Open `apps-script/Code.gs` in this repository. Copy all of its contents into the Apps Script editor's `Code.gs`, replacing the starter code.
 3. In Apps Script, click **+** beside Files → **HTML**. Name the file `index` (Apps Script adds the `.html` extension). Copy all of `apps-script/index.html` into it.
    The HTML loads the app's public CSS and JavaScript from this repository's GitHub Pages site; make sure GitHub Pages is enabled and its latest deployment has succeeded.
-4. In the editor toolbar, select `setupStorage` and click **Run**. Review and approve Google's authorization prompt. This creates a spreadsheet and a Drive folder in your account. The script stores their IDs in its private Script Properties.
+4. The spreadsheet and Drive folder IDs are already configured at the top of `Code.gs` as `SPREADSHEET_ID` and `DRIVE_FOLDER_ID`. In the editor toolbar, select `setupStorage` and click **Run**. Review and approve Google's authorization prompt. This checks access to those exact items and prepares a `Receipts` tab in the existing spreadsheet; it does not create another folder or spreadsheet. The Google account running the script must have edit access to the sheet and contributor access to the folder.
 5. In Apps Script, open **Project Settings** (gear icon) → **Script Properties** → **Add script property**. Add:
 
    | Property | Value |
    | --- | --- |
    | `OWNER_PIN` | A new private 8–12 digit passcode |
 
-   Save the property. Use a new code, because the earlier short code was included in browser code and must be considered public. The new PIN is kept in server-side script properties and is not placed in the website source.
+   Save the property. Use a new code, because the earlier short code was included in browser code and must be considered public. The new PIN is kept in server-side script properties and is not placed in the website source. Owner access will reject the old short code; enter this new PIN on the shared web app.
 
 6. Click **Deploy → New deployment**. Select the gear beside **Select type**, choose **Web app**, and set:
    - **Execute as:** Me
