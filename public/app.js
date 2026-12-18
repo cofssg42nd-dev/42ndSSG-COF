@@ -992,5 +992,6 @@
     downloadCsv("AR-Report-" + $("reportMonth").value + ".csv", reportRows(list));
   });
 
+  window.__arLogReady = true;
   initializeStorage();
 })();

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#6b1d2a">
   <title>SSG Acknowledgement Receipt Log</title>
-  <link rel="stylesheet" href="https://cofssg42nd-dev.github.io/42ndSSG-COF/styles.css">
+  <link rel="stylesheet" href="https://cofssg42nd-dev.github.io/42ndSSG-COF/styles.css?v=owner-ui-2">
 </head>
 <body>
   <header class="topbar">
@@ -14,7 +14,7 @@
       <h1>Acknowledgement receipts</h1>
       <p class="subtitle">Committee on Finance log</p>
     </div>
-    <button id="ownerButton" class="button secondary" type="button">Owner access</button>
+    <button id="ownerButton" class="button secondary" type="button" onclick="if (!window.__arLogReady) { var t=document.getElementById('toast'); t.textContent='The page controls did not finish loading. Refresh this page; if this continues, update the Apps Script HTML file and deploy a new version.'; t.classList.add('show'); }">Owner access</button>
   </header>
   <main>
     <nav class="tabs" aria-label="Receipt views">
@@ -104,7 +104,7 @@
   </dialog>
   <button id="addReceipt" class="button add-button" type="button" hidden>+ Add receipt</button>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script src="https://cofssg42nd-dev.github.io/42ndSSG-COF/receipt-ocr.js"></script>
-  <script src="https://cofssg42nd-dev.github.io/42ndSSG-COF/app.js"></script>
+  <script src="https://cofssg42nd-dev.github.io/42ndSSG-COF/receipt-ocr.js?v=owner-ui-2" onerror="document.getElementById('toast').textContent='Receipt OCR helper did not load. Photo scanning will be unavailable until the page is refreshed.';document.getElementById('toast').classList.add('show');"></script>
+  <script src="https://cofssg42nd-dev.github.io/42ndSSG-COF/app.js?v=owner-ui-2" onerror="document.getElementById('toast').textContent='Website controls failed to load. Refresh the page, then redeploy the Apps Script web app if this continues.';document.getElementById('toast').classList.add('show');"></script>
 </body>
 </html>
