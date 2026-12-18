@@ -2,24 +2,15 @@
   "use strict";
 
   const $ = (id) => document.getElementById(id);
-  const appConfig = window.firebaseConfig || {};
-  const configured = appConfig.apiKey &&
-    !appConfig.apiKey.startsWith("YOUR_") &&
-    appConfig.projectId &&
-    !appConfig.projectId.startsWith("YOUR_") &&
-    appConfig.appId &&
-    !appConfig.appId.startsWith("YOUR_") &&
-    appConfig.appCheckSiteKey &&
-    !appConfig.appCheckSiteKey.startsWith("YOUR_");
-  let db;
-  let auth;
-  let storage;
-  let functions;
+  const OWNER_PIN = "0626";
+  let localDb;
   let receipts = [];
   let owner = false;
   let editing = null;
   let removedFiles = new Set();
+  let pendingFiles = [];
   let toastTimer;
+  let activeDocumentUrl;
 
   function toast(message) {
     const node = $("toast");
@@ -33,6 +24,17 @@
     return "₱" + Number(value || 0).toLocaleString("en-PH", {
       minimumFractionDigits: 2,
       maximumFractionDigits: 2
+    });
+  }
+
+  function storeReceiptsBatch(list) {
+    return new Promise((resolve, reject) => {
+      const transaction = localDb.transaction("receipts", "readwrite");
+      const store = transaction.objectStore("receipts");
+      list.forEach((receipt) => store.put(receipt));
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error || new Error("Could not restore the backup."));
+      transaction.onabort = () => reject(transaction.error || new Error("Restoring the backup was cancelled."));
     });
   }
 
@@ -177,7 +179,7 @@
 
   function setOwner(value) {
     owner = value;
-    $("ownerButton").textContent = owner ? "Sign out" : "Owner access";
+    $("ownerButton").textContent = owner ? "Lock editing" : "Owner access";
     $("addReceipt").hidden = !owner;
     if (!owner && $("receiptDialog").open) $("receiptDialog").close();
     renderLog();
@@ -186,15 +188,17 @@
   function showFileDialog(file) {
     const content = $("documentContent");
     content.replaceChildren();
+    if (activeDocumentUrl) URL.revokeObjectURL(activeDocumentUrl);
+    activeDocumentUrl = URL.createObjectURL(file.blob);
     if (file.contentType === "application/pdf" || /\.pdf$/i.test(file.name)) {
       const frame = document.createElement("iframe");
       frame.title = file.name;
-      frame.src = file.url;
+      frame.src = activeDocumentUrl;
       content.append(frame);
     } else {
       const image = document.createElement("img");
       image.alt = file.name;
-      image.src = file.url;
+      image.src = activeDocumentUrl;
       content.append(image);
     }
     $("documentDialog").showModal();
@@ -226,6 +230,24 @@
       }
       list.append(line);
     });
+    pendingFiles.forEach((file, index) => {
+      const line = document.createElement("div");
+      line.className = "file-item";
+      const name = document.createElement("span");
+      name.textContent = file.name;
+      line.append(name);
+      if (owner) {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "Remove";
+        remove.addEventListener("click", () => {
+          pendingFiles.splice(index, 1);
+          renderFiles(item);
+        });
+        line.append(remove);
+      }
+      list.append(line);
+    });
     if (!list.childElementCount) {
       const note = document.createElement("p");
       note.textContent = "No documents attached.";
@@ -236,6 +258,7 @@
   function openReceipt(item) {
     editing = item || null;
     removedFiles = new Set();
+    pendingFiles = [];
     $("receiptForm").reset();
     $("receiptTitle").textContent = item ?
       (owner ? "Edit receipt" : "Receipt details") : "New receipt";
@@ -276,42 +299,9 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
-  function downloadExcel(name, sheets) {
-    if (!window.XLSX) {
-      toast("Excel export is unavailable. Check your connection and try again.");
-      return;
-    }
-    const workbook = XLSX.utils.book_new();
-    sheets.forEach(({name: sheetName, rows}) => {
-      XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet(rows), sheetName);
-    });
-    downloadFile(
-      name,
-      XLSX.write(workbook, {bookType: "xlsx", type: "array"}),
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-    );
-  }
-
-  function monthlySummaryRows() {
-    const months = new Map();
-    receipts.forEach((item) => {
-      const key = monthKey(item.date) || "No date";
-      const summary = months.get(key) || {count: 0, received: 0, given: 0};
-      summary.count += 1;
-      summary[item.type === "in" ? "received" : "given"] += Number(item.amt);
-      months.set(key, summary);
-    });
-    return [
-      ["Month", "Receipts", "Received", "Given", "Net"],
-      ...Array.from(months.entries()).sort((a, b) => a[0].localeCompare(b[0]))
-        .map(([key, summary]) => [
-          key === "No date" ? key : monthLabel(key),
-          summary.count,
-          summary.received,
-          summary.given,
-          summary.received - summary.given
-        ])
-    ];
+  function downloadCsv(name, rows) {
+    const content = "\ufeff" + rows.map((row) => row.map(csvCell).join(",")).join("\r\n");
+    downloadFile(name, content, "text/csv;charset=utf-8");
   }
 
   function reportRows(list) {
@@ -354,6 +344,117 @@
     ];
   }
 
+  function blobAsDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(reader.error || new Error("Could not read a saved document."));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function exportBackup() {
+    try {
+      const backup = {
+        format: "ssg-ar-log-backup",
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        receipts: await Promise.all(receipts.map(async (receipt) => ({
+          ...receipt,
+          scans: await Promise.all((receipt.scans || []).map(async (file) => ({
+            name: file.name,
+            contentType: file.contentType,
+            data: await blobAsDataUrl(file.blob)
+          })))
+        })))
+      };
+      downloadFile(
+        "AR-Log-Backup-" + localToday() + ".json",
+        JSON.stringify(backup),
+        "application/json"
+      );
+      toast("Backup downloaded. Keep it somewhere safe.");
+    } catch (error) {
+      toast(error.message || "Could not create a backup.");
+    }
+  }
+
+  async function restoreBackup(file) {
+    if (!owner || !file) return;
+    if (file.size > 100 * 1024 * 1024) {
+      toast("That backup file is over the 100 MB limit.");
+      return;
+    }
+    try {
+      const backup = JSON.parse(await file.text());
+      if (backup.format !== "ssg-ar-log-backup" || backup.version !== 1 ||
+          !Array.isArray(backup.receipts)) {
+        throw new Error("This is not a supported receipt backup.");
+      }
+
+      const restored = [];
+      for (const item of backup.receipts) {
+        if (!item || typeof item.no !== "string" || typeof item.name !== "string" ||
+            !/^\d{4}-\d\d-\d\d$/.test(item.date) ||
+            !["in", "out"].includes(item.type) ||
+            !Number.isFinite(Number(item.amt)) || Number(item.amt) <= 0 ||
+            !Array.isArray(item.scans) || item.scans.length > 10) {
+          throw new Error("The backup contains an invalid receipt.");
+        }
+        const scans = [];
+        for (const scan of item.scans) {
+          if (!scan || typeof scan.name !== "string" ||
+              !(scan.contentType === "application/pdf" || scan.contentType.startsWith("image/")) ||
+              typeof scan.data !== "string" ||
+              !scan.data.startsWith("data:" + scan.contentType + ";base64,") ||
+              scan.data.length > 15 * 1024 * 1024) {
+            throw new Error("The backup contains an invalid or oversized document.");
+          }
+          const blob = await fetch(scan.data).then((response) => response.blob());
+          if (blob.size > 10 * 1024 * 1024) {
+            throw new Error("A document in this backup is over the 10 MB limit.");
+          }
+          scans.push({name: scan.name, contentType: scan.contentType, blob});
+        }
+        restored.push({
+          id: typeof item.id === "string" ? item.id : crypto.randomUUID(),
+          no: item.no,
+          date: item.date,
+          type: item.type,
+          name: item.name,
+          amt: Number(item.amt),
+          why: String(item.why || ""),
+          off: String(item.off || ""),
+          scans,
+          updated: Date.now()
+        });
+      }
+
+      const existingNumbers = new Set(receipts.map((item) => item.no));
+      const existingIds = new Set(receipts.map((item) => item.id));
+      const toAdd = restored.filter((item) => {
+        if (existingNumbers.has(item.no) || existingIds.has(item.id)) return false;
+        existingNumbers.add(item.no);
+        existingIds.add(item.id);
+        return true;
+      });
+      if (!toAdd.length) {
+        toast("No new receipts to restore; matching receipt numbers already exist.");
+        return;
+      }
+      if (!window.confirm("Restore " + toAdd.length + " receipt(s)? Existing receipt numbers will be skipped.")) return;
+      await storeReceiptsBatch(toAdd);
+      receipts = await getReceipts();
+      renderLog();
+      renderReport();
+      toast("Restored " + toAdd.length + " receipt(s) on this device.");
+    } catch (error) {
+      toast(error.message || "Could not restore this backup.");
+    } finally {
+      $("backupFile").value = "";
+    }
+  }
+
   async function saveReceipt(event) {
     event.preventDefault();
     if (!owner) return;
@@ -373,36 +474,17 @@
     const button = $("receiptSave");
     button.disabled = true;
     $("receiptError").textContent = "";
-    const id = editing ? editing.id : db.collection("receipts").doc().id;
+    const id = editing ? editing.id : crypto.randomUUID();
     const existing = editing && editing.scans ? editing.scans : [];
     const files = existing.filter((file) => !removedFiles.has(file.path));
-    if (files.length + $("receiptFiles").files.length > 10) {
+    if (files.length + pendingFiles.length > 10) {
       $("receiptError").textContent = "A receipt can have no more than 10 documents.";
       button.disabled = false;
       return;
     }
-    const uploaded = [];
     try {
-      for (const file of $("receiptFiles").files) {
-        if (file.size > 10 * 1024 * 1024) throw new Error(file.name + " exceeds the 10 MB limit.");
-        if (!(file.type.startsWith("image/") || file.type === "application/pdf")) {
-          throw new Error(file.name + " is not an image or PDF.");
-        }
-        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100) || "document";
-        const path = "receipts/" + id + "/" + crypto.randomUUID() + "-" + safeName;
-        const ref = storage.ref(path);
-        await ref.put(file, {contentType: file.type});
-        const uploadedFile = {
-          name: file.name,
-          path,
-          contentType: file.type,
-          url: ""
-        };
-        uploaded.push(uploadedFile);
-        uploadedFile.url = await ref.getDownloadURL();
-      }
-
       const data = {
+        id,
         no,
         date,
         type: $("receiptType").value,
@@ -410,23 +492,23 @@
         amt,
         why: $("receiptReason").value.trim(),
         off: $("receiptOfficer").value.trim(),
-        scans: files.concat(uploaded),
-        updated: firebase.firestore.FieldValue.serverTimestamp()
+        scans: files.concat(pendingFiles.map((file) => ({
+          name: file.name,
+          contentType: file.type,
+          blob: file
+        }))),
+        updated: Date.now()
       };
-      await db.collection("receipts").doc(id).set(data);
-
-      const deleteResults = await Promise.allSettled(
-        existing.filter((file) => removedFiles.has(file.path))
-          .map((file) => storage.ref(file.path).delete())
-      );
+      await storeReceipt(data);
+      receipts = await getReceipts();
       $("receiptDialog").close();
-      toast(deleteResults.some((result) => result.status === "rejected") ?
-        "Receipt saved, but a removed document could not be deleted." : "Receipt saved.");
+      renderLog();
+      renderReport();
+      toast("Receipt saved on this device.");
     } catch (error) {
-      const cleanup = await Promise.allSettled(uploaded.map((file) => storage.ref(file.path).delete()));
-      const cleanupFailed = cleanup.some((result) => result.status === "rejected");
-      $("receiptError").textContent = error.message || "Could not save this receipt.";
-      if (cleanupFailed) $("receiptError").textContent += " Some uploaded files may need cleanup.";
+      $("receiptError").textContent = error.name === "QuotaExceededError" ?
+        "This browser is out of storage space. Download a backup or remove large documents." :
+        error.message || "Could not save this receipt.";
     } finally {
       button.disabled = false;
     }
@@ -437,13 +519,12 @@
     if (!window.confirm("Delete receipt " + editing.no + " and its documents?")) return;
     $("receiptDelete").disabled = true;
     try {
-      const results = await Promise.allSettled(
-        (editing.scans || []).map((file) => storage.ref(file.path).delete())
-      );
-      await db.collection("receipts").doc(editing.id).delete();
+      await removeReceipt(editing.id);
+      receipts = await getReceipts();
       $("receiptDialog").close();
-      toast(results.some((result) => result.status === "rejected") ?
-        "Receipt deleted; one or more files may need cleanup." : "Receipt deleted.");
+      renderLog();
+      renderReport();
+      toast("Receipt deleted from this device.");
     } catch (error) {
       $("receiptError").textContent = error.message || "Could not delete the receipt.";
     } finally {
@@ -453,76 +534,75 @@
 
   async function requestOwnerAccess(event) {
     event.preventDefault();
-    if (!configured) {
-      $("pinError").textContent = "Firebase setup is incomplete. See the setup guide.";
-      return;
-    }
     $("pinSubmit").disabled = true;
-    $("pinError").textContent = "";
-    try {
-      const result = await functions.httpsCallable("verifyUploadPin")({
-        pin: $("pinInput").value
-      });
-      await auth.signInWithCustomToken(result.data.token);
+    if ($("pinInput").value === OWNER_PIN) {
       $("pinInput").value = "";
       $("pinDialog").close();
-    } catch (error) {
-      $("pinError").textContent = error.code === "functions/resource-exhausted" ?
-        "Too many attempts. Try again later." :
-        error.code === "functions/permission-denied" ? "That passcode is incorrect." :
-        "Could not unlock owner access. Check the Firebase setup.";
-    } finally {
-      $("pinSubmit").disabled = false;
+      setOwner(true);
+    } else {
+      $("pinError").textContent = "That passcode is incorrect.";
     }
+    $("pinSubmit").disabled = false;
   }
 
-  function initializeFirebase() {
-    if (!configured) {
-      $("emptyLog").textContent = "Website setup is not complete. Configure Firebase to load the receipt log.";
+  function openLocalDatabase() {
+    return new Promise((resolve, reject) => {
+      const request = indexedDB.open("ssg-ar-log", 1);
+      request.onupgradeneeded = () => {
+        request.result.createObjectStore("receipts", {keyPath: "id"});
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("Could not open browser storage."));
+    });
+  }
+
+  function getReceipts() {
+    return new Promise((resolve, reject) => {
+      const request = localDb.transaction("receipts", "readonly")
+        .objectStore("receipts").getAll();
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error || new Error("Could not read saved receipts."));
+    });
+  }
+
+  function storeReceipt(receipt) {
+    return new Promise((resolve, reject) => {
+      const transaction = localDb.transaction("receipts", "readwrite");
+      transaction.objectStore("receipts").put(receipt);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error || new Error("Could not save the receipt."));
+      transaction.onabort = () => reject(transaction.error || new Error("Saving the receipt was cancelled."));
+    });
+  }
+
+  function removeReceipt(id) {
+    return new Promise((resolve, reject) => {
+      const transaction = localDb.transaction("receipts", "readwrite");
+      transaction.objectStore("receipts").delete(id);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error || new Error("Could not delete the receipt."));
+      transaction.onabort = () => reject(transaction.error || new Error("Deleting the receipt was cancelled."));
+    });
+  }
+
+  async function initializeLocalStorage() {
+    try {
+      localDb = await openLocalDatabase();
+      receipts = await getReceipts();
+      renderLog();
+      renderReport();
+    } catch (error) {
+      $("emptyLog").textContent = "Could not open this browser’s storage. Try another browser or device.";
       $("ownerButton").disabled = true;
       $("download").disabled = true;
       $("reportDownload").disabled = true;
-      return;
+      toast(error.message || "Browser storage is unavailable.");
     }
-    firebase.initializeApp(appConfig);
-    firebase.appCheck().activate(
-      new firebase.appCheck.ReCaptchaV3Provider(appConfig.appCheckSiteKey),
-      true
-    );
-    auth = firebase.auth();
-    db = firebase.firestore();
-    storage = firebase.storage();
-    functions = firebase.app().functions("us-central1");
-    auth.onAuthStateChanged(async (user) => {
-      if (!user) {
-        setOwner(false);
-        return;
-      }
-      try {
-        const token = await user.getIdTokenResult();
-        setOwner(token.claims.owner === true);
-      } catch (error) {
-        setOwner(false);
-        toast("Could not verify owner access.");
-      }
-    });
-    db.collection("receipts").onSnapshot((snapshot) => {
-      receipts = snapshot.docs.map((doc) => ({...doc.data(), id: doc.id}));
-      renderLog();
-      renderReport();
-    }, () => {
-      $("emptyLog").textContent = "Could not load receipts. Check the Firebase database setup.";
-      toast("Could not load the receipt log.");
-    });
   }
 
-  $("ownerButton").addEventListener("click", async () => {
+  $("ownerButton").addEventListener("click", () => {
     if (owner) {
-      try {
-        await auth.signOut();
-      } catch (error) {
-        toast("Could not sign out.");
-      }
+      setOwner(false);
       return;
     }
     $("pinError").textContent = "";
@@ -535,7 +615,27 @@
   $("receiptForm").addEventListener("submit", saveReceipt);
   $("receiptDelete").addEventListener("click", deleteReceipt);
   $("receiptCancel").addEventListener("click", () => $("receiptDialog").close());
-  $("documentClose").addEventListener("click", () => $("documentDialog").close());
+  $("documentClose").addEventListener("click", () => {
+    $("documentDialog").close();
+    if (activeDocumentUrl) URL.revokeObjectURL(activeDocumentUrl);
+    activeDocumentUrl = null;
+  });
+  $("receiptFiles").addEventListener("change", (event) => {
+    if (!owner) return;
+    const accepted = [];
+    for (const file of event.target.files) {
+      if (file.size > 10 * 1024 * 1024) {
+        $("receiptError").textContent = file.name + " is over the 10 MB limit.";
+      } else if (!(file.type.startsWith("image/") || file.type === "application/pdf")) {
+        $("receiptError").textContent = file.name + " is not an image or PDF.";
+      } else {
+        accepted.push(file);
+      }
+    }
+    pendingFiles = pendingFiles.concat(accepted);
+    $("receiptFiles").value = "";
+    renderFiles(editing);
+  });
   $("search").addEventListener("input", renderLog);
   $("reportMonth").addEventListener("change", renderReport);
   $("logTab").addEventListener("click", () => {
@@ -552,17 +652,23 @@
     renderReport();
   });
   $("download").addEventListener("click", () => {
-    downloadExcel("AR-Log-" + localToday() + ".xlsx", [
-      {name: "Receipts", rows: receiptCsvRows(receipts)},
-      {name: "Monthly summary", rows: monthlySummaryRows()}
-    ]);
+    downloadCsv("AR-Log-" + localToday() + ".csv", receiptCsvRows(receipts));
+  });
+  $("backup").addEventListener("click", exportBackup);
+  $("restore").addEventListener("click", () => {
+    if (!owner) {
+      toast("Unlock owner access to restore a backup.");
+      return;
+    }
+    $("backupFile").click();
+  });
+  $("backupFile").addEventListener("change", (event) => {
+    restoreBackup(event.target.files[0]);
   });
   $("reportDownload").addEventListener("click", () => {
     const list = receipts.filter((item) => monthKey(item.date) === $("reportMonth").value);
-    downloadExcel("AR-Report-" + $("reportMonth").value + ".xlsx", [
-      {name: "Monthly report", rows: reportRows(list)}
-    ]);
+    downloadCsv("AR-Report-" + $("reportMonth").value + ".csv", reportRows(list));
   });
 
-  initializeFirebase();
+  initializeLocalStorage();
 })();

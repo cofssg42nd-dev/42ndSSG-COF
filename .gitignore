@@ -1,5 +1,0 @@
-.firebase/
-.firebaserc.local
-functions/node_modules/
-functions/.env*
-node_modules/

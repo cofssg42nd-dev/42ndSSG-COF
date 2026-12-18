@@ -5,16 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#6b1d2a">
   <title>SSG Acknowledgement Receipt Log</title>
-  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
   <link rel="stylesheet" href="styles.css">
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-functions-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-storage-compat.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-  <script src="firebase-config.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -31,7 +22,7 @@
       <button id="logTab" class="tab active" type="button">Receipt log</button>
       <button id="reportTab" class="tab" type="button">Monthly report</button>
     </nav>
-    <p class="public-notice">Receipt details and uploaded documents are publicly viewable. Owner access is required to add or change records and upload files.</p>
+    <p class="public-notice">This free version saves receipts and documents only in this browser on this device. The passcode is a basic screen lock, not secure protection.</p>
 
     <section id="logView">
       <div class="summary" aria-label="Receipt totals">
@@ -41,7 +32,10 @@
       </div>
       <div class="toolbar">
         <label class="search"><span class="sr-only">Search receipts</span><input id="search" type="search" placeholder="Search name, reason or AR no."></label>
-        <button id="download" class="button secondary" type="button">Download Excel</button>
+        <button id="download" class="button secondary" type="button">Download CSV</button>
+        <button id="backup" class="button secondary" type="button">Backup</button>
+        <button id="restore" class="button secondary" type="button">Restore</button>
+        <input id="backupFile" type="file" accept="application/json,.json" hidden>
       </div>
       <div class="table-wrap">
         <table>
@@ -56,7 +50,7 @@
       <div class="toolbar report-toolbar">
         <label for="reportMonth">Month</label>
         <select id="reportMonth"></select>
-        <button id="reportDownload" class="button secondary" type="button">Download Excel</button>
+        <button id="reportDownload" class="button secondary" type="button">Download CSV</button>
       </div>
       <div class="summary">
         <article class="card"><span>Receipts</span><strong id="monthCount">0</strong></article>
