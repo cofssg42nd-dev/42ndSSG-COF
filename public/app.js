@@ -9,6 +9,13 @@
   let editing = null;
   let removedFiles = new Set();
   let pendingFiles = [];
+  let scanQueue = [];
+  let scanTotal = 0;
+  let scanCompleted = 0;
+  let scanGeneration = 0;
+  let currentScanFile = null;
+  let ocrWorker;
+  let ocrScriptPromise;
   let toastTimer;
   let activeDocumentUrl;
 
@@ -259,6 +266,7 @@
     editing = item || null;
     removedFiles = new Set();
     pendingFiles = [];
+    $("scanStatus").textContent = "";
     $("receiptForm").reset();
     $("receiptTitle").textContent = item ?
       (owner ? "Edit receipt" : "Receipt details") : "New receipt";
@@ -281,7 +289,115 @@
     $("receiptCancel").textContent = owner ? "Cancel" : "Close";
     $("receiptError").textContent = "";
     renderFiles(item);
-    $("receiptDialog").showModal();
+    if (!$("receiptDialog").open) $("receiptDialog").showModal();
+  }
+
+  function loadOcrLibrary() {
+    if (window.Tesseract) return Promise.resolve(window.Tesseract);
+    if (!ocrScriptPromise) {
+      ocrScriptPromise = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js";
+        script.onload = () => window.Tesseract ?
+          resolve(window.Tesseract) : reject(new Error("OCR library did not load."));
+        script.onerror = () => reject(new Error("Could not load the free OCR engine. Check your internet connection."));
+        document.head.append(script);
+      });
+    }
+    return ocrScriptPromise;
+  }
+
+  async function recognizePhoto(file) {
+    const tesseract = await loadOcrLibrary();
+    if (!ocrWorker) ocrWorker = await tesseract.createWorker("eng");
+    const result = await ocrWorker.recognize(file);
+    return window.parseReceiptText(result.data.text);
+  }
+
+  function applyScannedFields(fields, onlyIfEmpty) {
+    const fieldMap = {
+      no: "receiptNo",
+      date: "receiptDate",
+      name: "receiptName",
+      amt: "receiptAmount",
+      why: "receiptReason",
+      off: "receiptOfficer"
+    };
+    Object.entries(fieldMap).forEach(([key, id]) => {
+      const input = $(id);
+      if (fields[key] && (!onlyIfEmpty || !input.value.trim())) {
+        input.value = fields[key];
+      }
+    });
+  }
+
+  async function advanceScanQueue() {
+    if (!scanQueue.length) {
+      currentScanFile = null;
+      $("scanStatus").textContent = "";
+      return;
+    }
+    const generation = scanGeneration;
+    const file = scanQueue.shift();
+    currentScanFile = file;
+    openReceipt(null);
+    pendingFiles = [file];
+    renderFiles(null);
+    const photoNumber = scanCompleted + 1;
+    const isImage = file.type.startsWith("image/");
+    if (!isImage) {
+      $("scanStatus").textContent =
+        "File " + photoNumber + " of " + scanTotal +
+        " is attached. PDFs aren’t OCR-scanned; enter its details manually, then save to continue.";
+      scanCompleted = photoNumber;
+      return;
+    }
+    $("scanStatus").textContent =
+      "Scanning photo " + photoNumber + " of " + scanTotal + "…";
+    try {
+      const fields = await recognizePhoto(file);
+      if (generation !== scanGeneration) return;
+      applyScannedFields(fields, false);
+      scanCompleted = photoNumber;
+      const detected = [fields.no, fields.date, fields.name, fields.amt, fields.why, fields.off]
+        .filter(Boolean).length;
+      $("scanStatus").textContent = detected ?
+        "Photo " + photoNumber + " of " + scanTotal +
+          " scanned. Check the detected details, then save to scan the next photo." :
+        "Photo " + photoNumber + " of " + scanTotal +
+          " is attached, but no details were recognized. Enter them manually, then save to continue.";
+    } catch (error) {
+      if (generation !== scanGeneration) return;
+      scanCompleted = photoNumber;
+      $("scanStatus").textContent =
+        "Couldn’t scan photo " + photoNumber +
+        ". It’s attached; enter the details manually, then save to continue. " +
+        (error.message || "");
+    }
+  }
+
+  async function scanSingleAttachment(file) {
+    if (!file.type.startsWith("image/")) {
+      $("scanStatus").textContent = "PDF attached. PDFs aren’t OCR-scanned; fill in the details manually.";
+      return;
+    }
+    const generation = ++scanGeneration;
+    currentScanFile = file;
+    $("scanStatus").textContent = "Scanning photo…";
+    try {
+      const fields = await recognizePhoto(file);
+      if (generation !== scanGeneration) return;
+      applyScannedFields(fields, true);
+      $("scanStatus").textContent =
+        "Photo scanned. Check any detected details; existing field values were kept.";
+    } catch (error) {
+      if (generation !== scanGeneration) return;
+      $("scanStatus").textContent =
+        "Couldn’t scan the photo. It’s attached; fill in the details manually. " +
+        (error.message || "");
+    } finally {
+      if (generation === scanGeneration) currentScanFile = null;
+    }
   }
 
   function csvCell(value) {
@@ -501,10 +617,18 @@
       };
       await storeReceipt(data);
       receipts = await getReceipts();
-      $("receiptDialog").close();
       renderLog();
       renderReport();
-      toast("Receipt saved on this device.");
+      if (scanQueue.length) {
+        toast("Receipt saved. Scanning the next photo.");
+        await advanceScanQueue();
+      } else {
+        currentScanFile = null;
+        scanTotal = 0;
+        scanCompleted = 0;
+        $("receiptDialog").close();
+        toast("Receipt saved on this device.");
+      }
     } catch (error) {
       $("receiptError").textContent = error.name === "QuotaExceededError" ?
         "This browser is out of storage space. Download a backup or remove large documents." :
@@ -521,6 +645,8 @@
     try {
       await removeReceipt(editing.id);
       receipts = await getReceipts();
+      scanQueue = [];
+      currentScanFile = null;
       $("receiptDialog").close();
       renderLog();
       renderReport();
@@ -614,7 +740,27 @@
   $("addReceipt").addEventListener("click", () => openReceipt(null));
   $("receiptForm").addEventListener("submit", saveReceipt);
   $("receiptDelete").addEventListener("click", deleteReceipt);
-  $("receiptCancel").addEventListener("click", () => $("receiptDialog").close());
+  $("receiptCancel").addEventListener("click", () => {
+    scanGeneration += 1;
+    scanQueue = [];
+    scanTotal = 0;
+    scanCompleted = 0;
+    currentScanFile = null;
+    pendingFiles = [];
+    $("scanStatus").textContent = "";
+    $("receiptDialog").close();
+  });
+  $("receiptDialog").addEventListener("close", () => {
+    if (currentScanFile || scanQueue.length) {
+      scanGeneration += 1;
+      scanQueue = [];
+      scanTotal = 0;
+      scanCompleted = 0;
+      currentScanFile = null;
+      pendingFiles = [];
+      $("scanStatus").textContent = "";
+    }
+  });
   $("documentClose").addEventListener("click", () => {
     $("documentDialog").close();
     if (activeDocumentUrl) URL.revokeObjectURL(activeDocumentUrl);
@@ -632,9 +778,25 @@
         accepted.push(file);
       }
     }
-    pendingFiles = pendingFiles.concat(accepted);
     $("receiptFiles").value = "";
-    renderFiles(editing);
+    if (!accepted.length) return;
+    if (editing && accepted.length > 1) {
+      $("receiptError").textContent =
+        "When editing a receipt, add one attachment. Start a new receipt to scan multiple photos separately.";
+      return;
+    }
+    $("receiptError").textContent = "";
+    if (editing) {
+      pendingFiles = pendingFiles.concat(accepted);
+      renderFiles(editing);
+      scanSingleAttachment(accepted[0]);
+      return;
+    }
+    scanGeneration += 1;
+    scanQueue = accepted;
+    scanTotal = accepted.length;
+    scanCompleted = 0;
+    advanceScanQueue();
   });
   $("search").addEventListener("input", renderLog);
   $("reportMonth").addEventListener("change", renderReport);

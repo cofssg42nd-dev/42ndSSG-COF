@@ -69,6 +69,8 @@ dialog label { display: grid; gap: 6px; margin-top: 13px; font-size: .9rem; font
 .form-grid .full { grid-column: 1 / -1; }
 .error { min-height: 1.2em; color: #a0182c !important; }
 .file-list { display: grid; gap: 7px; margin-top: 12px; }
+.scan-hint { margin: 8px 0 0; color: var(--muted); font-size: .82rem; }
+.scan-status { min-height: 1.3em; margin: 8px 0 0; color: var(--muted); font-size: .88rem; }
 .file-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 11px; border: 1px solid var(--line); border-radius: 7px; }
 .file-item a { color: var(--maroon); overflow-wrap: anywhere; }
 .file-link { padding: 0; border: 0; color: var(--maroon); background: transparent; text-align: left; overflow-wrap: anywhere; }

@@ -8,6 +8,7 @@ A no-cost static receipt log hosted with GitHub Pages. It stores receipts and up
 - Clearing the browser's site data or losing the device can delete receipts. Use **Backup** regularly and store the downloaded JSON backup somewhere safe. **Restore** merges receipt records and skips AR numbers already present.
 - The passcode is a basic convenience gate in the website, not a security boundary. A visitor who can inspect or change the page can bypass it. Do not rely on it to protect confidential files.
 - Files are limited to 10 MB each; total saved data depends on available browser storage.
+- Receipt photos are OCR-scanned one at a time in the browser using Tesseract.js. The first scan needs an internet connection to download the free OCR engine. Review the extracted values before saving each receipt. PDFs are attached but not OCR-scanned.
 
 ## Publish with GitHub Pages
 

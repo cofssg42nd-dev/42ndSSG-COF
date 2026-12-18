@@ -91,10 +91,12 @@
         <label>Amount (₱)<input id="receiptAmount" type="number" step="0.01" min="0.01" required></label>
         <label>Reason<input id="receiptReason"></label>
         <label class="full">SSG Officer<input id="receiptOfficer"></label>
-        <label class="full">Upload receipt documents (images or PDF, up to 10 MB each)
+        <label class="full">Upload receipt photos or PDFs (up to 10 MB each)
           <input id="receiptFiles" type="file" accept="image/*,application/pdf" multiple>
         </label>
       </div>
+      <p class="scan-hint">Select multiple photos to scan them one by one as separate receipts. Check and save each result to continue. PDFs are attached without scanning; OCR needs an internet connection the first time.</p>
+      <p id="scanStatus" class="scan-status" role="status" aria-live="polite"></p>
       <div id="existingFiles" class="file-list"></div>
       <p id="receiptError" class="error" role="alert"></p>
       <div class="dialog-actions">
@@ -114,6 +116,7 @@
   <button id="addReceipt" class="button add-button" type="button" hidden>+ Add receipt</button>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+  <script src="receipt-ocr.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
