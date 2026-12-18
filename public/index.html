@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#6b1d2a">
+  <title>SSG Acknowledgement Receipt Log</title>
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-functions-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-storage-compat.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <script src="firebase-config.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">42nd Supreme Student Government</p>
+      <h1>Acknowledgement receipts</h1>
+      <p class="subtitle">Committee on Finance log</p>
+    </div>
+    <button id="ownerButton" class="button secondary" type="button">Owner access</button>
+  </header>
+
+  <main>
+    <nav class="tabs" aria-label="Receipt views">
+      <button id="logTab" class="tab active" type="button">Receipt log</button>
+      <button id="reportTab" class="tab" type="button">Monthly report</button>
+    </nav>
+    <p class="public-notice">Receipt details and uploaded documents are publicly viewable. Owner access is required to add or change records and upload files.</p>
+
+    <section id="logView">
+      <div class="summary" aria-label="Receipt totals">
+        <article class="card"><span>Receipts</span><strong id="totalCount">0</strong></article>
+        <article class="card"><span>Received</span><strong id="totalIn">₱0.00</strong></article>
+        <article class="card"><span>Given</span><strong id="totalOut">₱0.00</strong></article>
+      </div>
+      <div class="toolbar">
+        <label class="search"><span class="sr-only">Search receipts</span><input id="search" type="search" placeholder="Search name, reason or AR no."></label>
+        <button id="download" class="button secondary" type="button">Download Excel</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>AR No.</th><th>Date</th><th>Name</th><th>Type</th><th class="numeric">Amount</th><th>Reason</th><th>SSG Officer</th><th>Documents</th></tr></thead>
+          <tbody id="receiptRows"></tbody>
+        </table>
+        <p id="emptyLog" class="empty">Loading receipts…</p>
+      </div>
+    </section>
+
+    <section id="reportView" hidden>
+      <div class="toolbar report-toolbar">
+        <label for="reportMonth">Month</label>
+        <select id="reportMonth"></select>
+        <button id="reportDownload" class="button secondary" type="button">Download Excel</button>
+      </div>
+      <div class="summary">
+        <article class="card"><span>Receipts</span><strong id="monthCount">0</strong></article>
+        <article class="card"><span>Received</span><strong id="monthIn">₱0.00</strong></article>
+        <article class="card"><span>Given</span><strong id="monthOut">₱0.00</strong></article>
+      </div>
+      <article class="card net-card"><span>Net for the month</span><strong id="monthNet">₱0.00</strong></article>
+      <h2>By reason</h2>
+      <div class="table-wrap">
+        <table class="compact"><thead><tr><th>Reason</th><th class="numeric">Count</th><th class="numeric">Received</th><th class="numeric">Given</th></tr></thead><tbody id="reasonRows"></tbody></table>
+        <p id="emptyReasons" class="empty" hidden>No receipts this month.</p>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="pinDialog">
+    <form id="pinForm" method="dialog">
+      <h2>Owner access</h2>
+      <p>Enter the passcode to add receipts and upload documents.</p>
+      <label for="pinInput">Passcode</label>
+      <input id="pinInput" type="password" inputmode="numeric" pattern="[0-9]{4,12}" maxlength="12" autocomplete="one-time-code" required>
+      <p id="pinError" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="pinCancel" class="button secondary" type="button">Cancel</button>
+        <button id="pinSubmit" class="button" type="submit">Unlock</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="receiptDialog" class="wide-dialog">
+    <form id="receiptForm">
+      <h2 id="receiptTitle">New receipt</h2>
+      <div class="form-grid">
+        <label>AR No.<input id="receiptNo" required></label>
+        <label>Date<input id="receiptDate" type="date" required></label>
+        <label>Type<select id="receiptType"><option value="out">Given</option><option value="in">Received</option></select></label>
+        <label>Name<input id="receiptName" required></label>
+        <label>Amount (₱)<input id="receiptAmount" type="number" step="0.01" min="0.01" required></label>
+        <label>Reason<input id="receiptReason"></label>
+        <label class="full">SSG Officer<input id="receiptOfficer"></label>
+        <label class="full">Upload receipt documents (images or PDF, up to 10 MB each)
+          <input id="receiptFiles" type="file" accept="image/*,application/pdf" multiple>
+        </label>
+      </div>
+      <div id="existingFiles" class="file-list"></div>
+      <p id="receiptError" class="error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="receiptDelete" class="button danger" type="button" hidden>Delete</button>
+        <span class="spacer"></span>
+        <button id="receiptCancel" class="button secondary" type="button">Cancel</button>
+        <button id="receiptSave" class="button" type="submit">Save receipt</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="documentDialog" class="document-dialog">
+    <button id="documentClose" class="button secondary close-button" type="button">Close</button>
+    <div id="documentContent"></div>
+  </dialog>
+
+  <button id="addReceipt" class="button add-button" type="button" hidden>+ Add receipt</button>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
