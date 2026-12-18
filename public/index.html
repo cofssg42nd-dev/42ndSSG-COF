@@ -22,7 +22,7 @@
       <button id="logTab" class="tab active" type="button">Receipt log</button>
       <button id="reportTab" class="tab" type="button">Monthly report</button>
     </nav>
-    <p class="public-notice">This free version saves receipts and documents only in this browser on this device. The passcode is a basic screen lock, not secure protection.</p>
+    <p id="publicNotice" class="public-notice">This free version saves receipts and documents only in this browser on this device. The passcode is a basic screen lock, not secure protection.</p>
 
     <section id="logView">
       <div class="summary" aria-label="Receipt totals">
@@ -68,7 +68,7 @@
       <h2>Owner access</h2>
       <p>Enter the passcode to add receipts and upload documents.</p>
       <label for="pinInput">Passcode</label>
-      <input id="pinInput" type="password" inputmode="numeric" pattern="[0-9]{4,12}" maxlength="12" autocomplete="one-time-code" required>
+      <input id="pinInput" type="password" inputmode="numeric" pattern="[0-9]{8,12}" minlength="8" maxlength="12" autocomplete="one-time-code" required>
       <p id="pinError" class="error" role="alert"></p>
       <div class="dialog-actions">
         <button id="pinCancel" class="button secondary" type="button">Cancel</button>
@@ -87,7 +87,7 @@
         <label>Amount (₱)<input id="receiptAmount" type="number" step="0.01" min="0.01" required></label>
         <label>Reason<input id="receiptReason"></label>
         <label class="full">SSG Officer<input id="receiptOfficer"></label>
-        <label class="full">Upload receipt photos or PDFs (up to 10 MB each)
+        <label class="full">Upload receipt photos or PDFs (up to 4 MB each)
           <input id="receiptFiles" type="file" accept="image/*,application/pdf" multiple>
         </label>
       </div>

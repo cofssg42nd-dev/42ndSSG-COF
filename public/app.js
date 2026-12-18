@@ -2,10 +2,11 @@
   "use strict";
 
   const $ = (id) => document.getElementById(id);
-  const OWNER_PIN = "0626";
+  const sharedMode = Boolean(window.google && window.google.script && window.google.script.run);
   let localDb;
   let receipts = [];
   let owner = false;
+  let ownerSession = "";
   let editing = null;
   let removedFiles = new Set();
   let pendingFiles = [];
@@ -27,6 +28,21 @@
     toastTimer = setTimeout(() => node.classList.remove("show"), 3200);
   }
 
+  async function documentDataUrl(file) {
+    if (!sharedMode) return blobAsDataUrl(file.blob);
+    const document = await serverCall("publicDocument", file.id);
+    return "data:" + document.contentType + ";base64," + document.data;
+  }
+
+  function serverCall(name, ...args) {
+    return new Promise((resolve, reject) => {
+      const runner = window.google.script.run
+        .withSuccessHandler(resolve)
+        .withFailureHandler((error) => reject(new Error(error.message || "The shared service request failed.")));
+      runner[name](...args);
+    });
+  }
+
   function amount(value) {
     return "₱" + Number(value || 0).toLocaleString("en-PH", {
       minimumFractionDigits: 2,
@@ -35,6 +51,10 @@
   }
 
   function storeReceiptsBatch(list) {
+    if (sharedMode) {
+      return list.reduce((promise, receipt) =>
+        promise.then(() => storeReceipt(receipt)), Promise.resolve());
+    }
     return new Promise((resolve, reject) => {
       const transaction = localDb.transaction("receipts", "readwrite");
       const store = transaction.objectStore("receipts");
@@ -175,17 +195,31 @@
 
   function setOwner(value) {
     owner = value;
+    if (!value) ownerSession = "";
     $("ownerButton").textContent = owner ? "Lock editing" : "Owner access";
     $("addReceipt").hidden = !owner;
     if (!owner && $("receiptDialog").open) $("receiptDialog").close();
     renderLog();
   }
 
-  function showFileDialog(file) {
+  async function showFileDialog(file) {
     const content = $("documentContent");
     content.replaceChildren();
     if (activeDocumentUrl) URL.revokeObjectURL(activeDocumentUrl);
-    activeDocumentUrl = URL.createObjectURL(file.blob);
+    try {
+      let blob = file.blob;
+      if (sharedMode) {
+        const document = await serverCall("publicDocument", file.id);
+        const binary = atob(document.data);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+        blob = new Blob([bytes], {type: document.contentType});
+      }
+      activeDocumentUrl = URL.createObjectURL(blob);
+    } catch (error) {
+      toast(error.message || "Could not open this document.");
+      return;
+    }
     if (file.contentType === "application/pdf" || /\.pdf$/i.test(file.name)) {
       const frame = document.createElement("iframe");
       frame.title = file.name;
@@ -204,7 +238,7 @@
     const list = $("existingFiles");
     list.replaceChildren();
     (item && item.scans ? item.scans : []).forEach((file) => {
-      if (removedFiles.has(file.path)) return;
+      if (removedFiles.has(file.id || file.path)) return;
       const line = document.createElement("div");
       line.className = "file-item";
       const open = document.createElement("button");
@@ -219,7 +253,7 @@
         remove.textContent = "Remove";
         remove.setAttribute("aria-label", "Remove " + (file.name || "document"));
         remove.addEventListener("click", () => {
-          removedFiles.add(file.path);
+          removedFiles.add(file.id || file.path);
           renderFiles(item);
         });
         line.append(remove);
@@ -570,7 +604,7 @@
           scans: await Promise.all((receipt.scans || []).map(async (file) => ({
             name: file.name,
             contentType: file.contentType,
-            data: await blobAsDataUrl(file.blob)
+            data: await documentDataUrl(file)
           })))
         })))
       };
@@ -616,8 +650,8 @@
             throw new Error("The backup contains an invalid or oversized document.");
           }
           const blob = await fetch(scan.data).then((response) => response.blob());
-          if (blob.size > 10 * 1024 * 1024) {
-            throw new Error("A document in this backup is over the 10 MB limit.");
+          if (blob.size > 4 * 1024 * 1024) {
+            throw new Error("A document in this backup is over the 4 MB limit.");
           }
           scans.push({name: scan.name, contentType: scan.contentType, blob});
         }
@@ -680,9 +714,14 @@
     $("receiptError").textContent = "";
     const id = editing ? editing.id : crypto.randomUUID();
     const existing = editing && editing.scans ? editing.scans : [];
-    const files = existing.filter((file) => !removedFiles.has(file.path));
+    const files = existing.filter((file) => !removedFiles.has(file.id || file.path));
     if (files.length + pendingFiles.length > 10) {
       $("receiptError").textContent = "A receipt can have no more than 10 documents.";
+      button.disabled = false;
+      return;
+    }
+    if (sharedMode && pendingFiles.reduce((sum, file) => sum + file.size, 0) > 6 * 1024 * 1024) {
+      $("receiptError").textContent = "New documents in one save must total no more than 6 MB.";
       button.disabled = false;
       return;
     }
@@ -748,14 +787,21 @@
   async function requestOwnerAccess(event) {
     event.preventDefault();
     $("pinSubmit").disabled = true;
-    if ($("pinInput").value === OWNER_PIN) {
+    try {
+      if (sharedMode) {
+        const result = await serverCall("verifyOwnerPasscode", $("pinInput").value);
+        ownerSession = result.token;
+      } else {
+        throw new Error("Owner uploads are available from the shared Google-hosted site.");
+      }
       $("pinInput").value = "";
       $("pinDialog").close();
       setOwner(true);
-    } else {
-      $("pinError").textContent = "That passcode is incorrect.";
+    } catch (error) {
+      $("pinError").textContent = error.message || "Could not unlock owner access.";
+    } finally {
+      $("pinSubmit").disabled = false;
     }
-    $("pinSubmit").disabled = false;
   }
 
   function openLocalDatabase() {
@@ -770,6 +816,7 @@
   }
 
   function getReceipts() {
+    if (sharedMode) return serverCall("publicReceipts");
     return new Promise((resolve, reject) => {
       const request = localDb.transaction("receipts", "readonly")
         .objectStore("receipts").getAll();
@@ -779,6 +826,25 @@
   }
 
   function storeReceipt(receipt) {
+    if (sharedMode) {
+      return Promise.all((receipt.scans || []).map(async (file) => {
+        if (file.id) return {id: file.id};
+        return {
+          name: file.name,
+          contentType: file.contentType,
+          dataUrl: await blobAsDataUrl(file.blob)
+        };
+      })).then((scans) => serverCall("saveReceipt", {
+        id: receipt.id,
+        no: receipt.no,
+        date: receipt.date,
+        name: receipt.name,
+        amt: receipt.amt,
+        why: receipt.why,
+        off: receipt.off,
+        scans
+      }, ownerSession));
+    }
     return new Promise((resolve, reject) => {
       const transaction = localDb.transaction("receipts", "readwrite");
       transaction.objectStore("receipts").put(receipt);
@@ -789,6 +855,7 @@
   }
 
   function removeReceipt(id) {
+    if (sharedMode) return serverCall("deleteReceipt", id, ownerSession);
     return new Promise((resolve, reject) => {
       const transaction = localDb.transaction("receipts", "readwrite");
       transaction.objectStore("receipts").delete(id);
@@ -798,14 +865,19 @@
     });
   }
 
-  async function initializeLocalStorage() {
+  async function initializeStorage() {
     try {
-      localDb = await openLocalDatabase();
+      $("publicNotice").textContent = sharedMode ?
+        "Receipt records and uploaded documents are publicly viewable. Owner access is required to add or change records." :
+        "This free version saves receipts and documents only in this browser on this device. Open the shared Google-hosted site to view public owner uploads.";
+      if (!sharedMode) localDb = await openLocalDatabase();
       receipts = await getReceipts();
       renderLog();
       renderReport();
     } catch (error) {
-      $("emptyLog").textContent = "Could not open this browser’s storage. Try another browser or device.";
+      $("emptyLog").textContent = sharedMode ?
+        "Could not load the shared receipt log. Check that the Google Sheets backend is set up." :
+        "Could not open this browser’s storage. Try another browser or device.";
       $("ownerButton").disabled = true;
       $("download").disabled = true;
       $("reportDownload").disabled = true;
@@ -857,8 +929,9 @@
     if (!owner) return;
     const accepted = [];
     for (const file of event.target.files) {
-      if (file.size > 10 * 1024 * 1024) {
-        $("receiptError").textContent = file.name + " is over the 10 MB limit.";
+      const maxFileSize = 4 * 1024 * 1024;
+      if (file.size > maxFileSize) {
+        $("receiptError").textContent = file.name + " is over the 4 MB limit.";
       } else if (!(file.type.startsWith("image/") || file.type === "application/pdf")) {
         $("receiptError").textContent = file.name + " is not an image or PDF.";
       } else {
@@ -919,5 +992,5 @@
     downloadCsv("AR-Report-" + $("reportMonth").value + ".csv", reportRows(list));
   });
 
-  initializeLocalStorage();
+  initializeStorage();
 })();
