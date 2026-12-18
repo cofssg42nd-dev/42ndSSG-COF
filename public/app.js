@@ -83,18 +83,14 @@
     );
   }
 
-  function updateSummary(list, prefix) {
-    const received = list.reduce((sum, item) =>
-      sum + (item.type === "in" ? Number(item.amt) : 0), 0);
-    const given = list.reduce((sum, item) =>
-      sum + (item.type === "out" ? Number(item.amt) : 0), 0);
-    $(prefix + "Count").textContent = String(list.length);
-    $(prefix + "In").textContent = amount(received);
-    $(prefix + "Out").textContent = amount(given);
+  function updateSummary(list, countId, movementId) {
+    const movement = list.reduce((sum, item) => sum + Number(item.amt || 0), 0);
+    $(countId).textContent = String(list.length);
+    $(movementId).textContent = amount(movement);
   }
 
   function renderLog() {
-    updateSummary(receipts, "total");
+    updateSummary(receipts, "totalCount", "totalMovement");
     const query = $("search").value.trim().toLowerCase();
     const filtered = sortedReceipts(receipts).filter((item) =>
       [item.no, item.name, item.why, item.off].join(" ").toLowerCase().includes(query)
@@ -110,7 +106,6 @@
         makeCell(item.no),
         makeCell(dateLabel(item.date)),
         makeCell(item.name),
-        makeCell(item.type === "in" ? "Received" : "Given", item.type === "in" ? "money-in" : "money-out"),
         makeCell(amount(item.amt), "numeric"),
         makeCell(item.why),
         makeCell(item.off)
@@ -153,31 +148,25 @@
     select.value = keys.has(previous) ? previous : current;
 
     const list = receipts.filter((item) => monthKey(item.date) === select.value);
-    updateSummary(list, "month");
-    const received = list.reduce((sum, item) =>
-      sum + (item.type === "in" ? Number(item.amt) : 0), 0);
-    const given = list.reduce((sum, item) =>
-      sum + (item.type === "out" ? Number(item.amt) : 0), 0);
-    $("monthNet").textContent = amount(received - given);
+    updateSummary(list, "monthCount", "monthMovement");
 
     const reasons = new Map();
     list.forEach((item) => {
       const key = (item.why || "").trim() || "(No reason)";
-      const record = reasons.get(key) || {count: 0, received: 0, given: 0};
+      const record = reasons.get(key) || {count: 0, movement: 0};
       record.count += 1;
-      record[item.type === "in" ? "received" : "given"] += Number(item.amt);
+      record.movement += Number(item.amt || 0);
       reasons.set(key, record);
     });
     const body = $("reasonRows");
     body.replaceChildren(...Array.from(reasons.entries())
-      .sort((a, b) => b[1].received + b[1].given - a[1].received - a[1].given)
+      .sort((a, b) => b[1].movement - a[1].movement)
       .map(([reason, values]) => {
         const row = document.createElement("tr");
         row.append(
           makeCell(reason),
           makeCell(values.count, "numeric"),
-          makeCell(values.received ? amount(values.received) : "-", "numeric money-in"),
-          makeCell(values.given ? amount(values.given) : "-", "numeric money-out")
+          makeCell(amount(values.movement), "numeric")
         );
         return row;
       }));
@@ -274,7 +263,6 @@
       receipts.reduce((max, entry) => Math.max(max, parseInt(entry.no, 10) || 0), 0) + 1
     );
     $("receiptDate").value = item ? item.date : localToday();
-    $("receiptType").value = item ? item.type : "out";
     $("receiptName").value = item ? item.name : "";
     $("receiptAmount").value = item ? Number(item.amt).toFixed(2) : "";
     $("receiptReason").value = item ? item.why || "" : "";
@@ -282,7 +270,7 @@
       ((sortedReceipts(receipts)[0] || {}).off || "");
     $("receiptFiles").value = "";
 
-    ["receiptNo", "receiptDate", "receiptType", "receiptName", "receiptAmount", "receiptReason", "receiptOfficer", "receiptFiles"]
+    ["receiptNo", "receiptDate", "receiptName", "receiptAmount", "receiptReason", "receiptOfficer", "receiptFiles"]
       .forEach((id) => { $(id).disabled = !owner; });
     $("receiptSave").hidden = !owner;
     $("receiptDelete").hidden = !owner || !item;
@@ -307,11 +295,119 @@
     return ocrScriptPromise;
   }
 
+  async function prepareOcrImages(file) {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const maxSide = Math.max(bitmap.width, bitmap.height);
+      const scale = Math.min(2.5, 2000 / maxSide);
+      const width = Math.max(1, Math.round(bitmap.width * scale));
+      const height = Math.max(1, Math.round(bitmap.height * scale));
+      const source = document.createElement("canvas");
+      source.width = width;
+      source.height = height;
+      const sourceContext = source.getContext("2d", {willReadFrequently: true});
+      sourceContext.drawImage(bitmap, 0, 0, width, height);
+
+      const image = sourceContext.getImageData(0, 0, width, height);
+      const values = new Uint8Array(width * height);
+      const histogram = new Uint32Array(256);
+      for (let pixel = 0, offset = 0; offset < image.data.length; offset += 4, pixel += 1) {
+        const gray = Math.round(
+          image.data[offset] * 0.299 +
+          image.data[offset + 1] * 0.587 +
+          image.data[offset + 2] * 0.114
+        );
+        values[pixel] = gray;
+        histogram[gray] += 1;
+      }
+
+      function percentile(target) {
+        const needed = values.length * target;
+        let total = 0;
+        for (let level = 0; level < histogram.length; level += 1) {
+          total += histogram[level];
+          if (total >= needed) return level;
+        }
+        return 255;
+      }
+
+      const low = percentile(0.02);
+      const high = percentile(0.98);
+      const span = Math.max(1, high - low);
+      const enhanced = new Uint8Array(values.length);
+      const enhancedHistogram = new Uint32Array(256);
+      for (let i = 0; i < values.length; i += 1) {
+        const gray = Math.max(0, Math.min(255, Math.round((values[i] - low) * 255 / span)));
+        enhanced[i] = gray;
+        enhancedHistogram[gray] += 1;
+      }
+
+      const total = enhanced.length;
+      let sum = 0;
+      for (let level = 0; level < 256; level += 1) sum += level * enhancedHistogram[level];
+      let backgroundWeight = 0;
+      let backgroundSum = 0;
+      let bestVariance = -1;
+      let threshold = 160;
+      for (let level = 0; level < 256; level += 1) {
+        backgroundWeight += enhancedHistogram[level];
+        if (!backgroundWeight) continue;
+        const foregroundWeight = total - backgroundWeight;
+        if (!foregroundWeight) break;
+        backgroundSum += level * enhancedHistogram[level];
+        const backgroundMean = backgroundSum / backgroundWeight;
+        const foregroundMean = (sum - backgroundSum) / foregroundWeight;
+        const variance = backgroundWeight * foregroundWeight *
+          (backgroundMean - foregroundMean) ** 2;
+        if (variance > bestVariance) {
+          bestVariance = variance;
+          threshold = level;
+        }
+      }
+
+      const grayscale = document.createElement("canvas");
+      grayscale.width = width;
+      grayscale.height = height;
+      const grayContext = grayscale.getContext("2d");
+      const grayImage = grayContext.createImageData(width, height);
+      const binary = document.createElement("canvas");
+      binary.width = width;
+      binary.height = height;
+      const binaryContext = binary.getContext("2d");
+      const binaryImage = binaryContext.createImageData(width, height);
+      for (let pixel = 0, offset = 0; pixel < enhanced.length; pixel += 1, offset += 4) {
+        const gray = enhanced[pixel];
+        grayImage.data[offset] = grayImage.data[offset + 1] = grayImage.data[offset + 2] = gray;
+        grayImage.data[offset + 3] = 255;
+        const bw = gray > threshold ? 255 : 0;
+        binaryImage.data[offset] = binaryImage.data[offset + 1] =
+          binaryImage.data[offset + 2] = bw;
+        binaryImage.data[offset + 3] = 255;
+      }
+      grayContext.putImageData(grayImage, 0, 0);
+      binaryContext.putImageData(binaryImage, 0, 0);
+      return [grayscale, binary];
+    } finally {
+      bitmap.close();
+    }
+  }
+
   async function recognizePhoto(file) {
     const tesseract = await loadOcrLibrary();
     if (!ocrWorker) ocrWorker = await tesseract.createWorker("eng");
-    const result = await ocrWorker.recognize(file);
-    return window.parseReceiptText(result.data.text);
+    const images = await prepareOcrImages(file);
+    let best;
+    for (let index = 0; index < images.length; index += 1) {
+      await ocrWorker.setParameters({
+        tessedit_pageseg_mode: index === 0 ? "6" : "11"
+      });
+      const result = await ocrWorker.recognize(images[index]);
+      const fields = window.parseReceiptText(result.data.text);
+      const detected = Object.values(fields).filter(Boolean).length;
+      const score = detected * 100 + Number(result.data.confidence || 0);
+      if (!best || score > best.score) best = {fields, score};
+    }
+    return best.fields;
   }
 
   function applyScannedFields(fields, onlyIfEmpty) {
@@ -424,25 +520,20 @@
     const reasons = new Map();
     list.forEach((item) => {
       const key = (item.why || "").trim() || "(No reason)";
-      const summary = reasons.get(key) || {count: 0, received: 0, given: 0};
+      const summary = reasons.get(key) || {count: 0, movement: 0};
       summary.count += 1;
-      summary[item.type === "in" ? "received" : "given"] += Number(item.amt);
+      summary.movement += Number(item.amt || 0);
       reasons.set(key, summary);
     });
-    const received = list.reduce((sum, item) =>
-      sum + (item.type === "in" ? Number(item.amt) : 0), 0);
-    const given = list.reduce((sum, item) =>
-      sum + (item.type === "out" ? Number(item.amt) : 0), 0);
+    const movement = list.reduce((sum, item) => sum + Number(item.amt || 0), 0);
     return [
       ["Month", $("reportMonth").selectedOptions[0].textContent],
       ["Receipts", list.length],
-      ["Received", received],
-      ["Given", given],
-      ["Net", received - given],
+      ["Total cash movement", movement],
       [],
-      ["Reason", "Count", "Received", "Given"],
+      ["Reason", "Count", "Cash movement"],
       ...Array.from(reasons.entries()).map(([reason, summary]) => [
-        reason, summary.count, summary.received, summary.given
+        reason, summary.count, summary.movement
       ]),
       [],
       ...receiptCsvRows(list)
@@ -451,10 +542,9 @@
 
   function receiptCsvRows(list) {
     return [
-      ["AR No.", "Date", "Name", "Type", "Amount", "Reason", "SSG Officer"],
+      ["AR No.", "Date", "Name", "Amount", "Reason", "SSG Officer"],
       ...sortedReceipts(list).map((item) => [
         item.no, dateLabel(item.date), item.name,
-        item.type === "in" ? "Received" : "Given",
         Number(item.amt).toFixed(2), item.why, item.off
       ])
     ];
@@ -512,7 +602,6 @@
       for (const item of backup.receipts) {
         if (!item || typeof item.no !== "string" || typeof item.name !== "string" ||
             !/^\d{4}-\d\d-\d\d$/.test(item.date) ||
-            !["in", "out"].includes(item.type) ||
             !Number.isFinite(Number(item.amt)) || Number(item.amt) <= 0 ||
             !Array.isArray(item.scans) || item.scans.length > 10) {
           throw new Error("The backup contains an invalid receipt.");
@@ -536,7 +625,6 @@
           id: typeof item.id === "string" ? item.id : crypto.randomUUID(),
           no: item.no,
           date: item.date,
-          type: item.type,
           name: item.name,
           amt: Number(item.amt),
           why: String(item.why || ""),
@@ -603,7 +691,6 @@
         id,
         no,
         date,
-        type: $("receiptType").value,
         name,
         amt,
         why: $("receiptReason").value.trim(),

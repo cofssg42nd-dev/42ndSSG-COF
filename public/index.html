@@ -27,8 +27,7 @@
     <section id="logView">
       <div class="summary" aria-label="Receipt totals">
         <article class="card"><span>Receipts</span><strong id="totalCount">0</strong></article>
-        <article class="card"><span>Received</span><strong id="totalIn">₱0.00</strong></article>
-        <article class="card"><span>Given</span><strong id="totalOut">₱0.00</strong></article>
+        <article class="card"><span>Total cash movement</span><strong id="totalMovement">₱0.00</strong></article>
       </div>
       <div class="toolbar">
         <label class="search"><span class="sr-only">Search receipts</span><input id="search" type="search" placeholder="Search name, reason or AR no."></label>
@@ -39,7 +38,7 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>AR No.</th><th>Date</th><th>Name</th><th>Type</th><th class="numeric">Amount</th><th>Reason</th><th>SSG Officer</th><th>Documents</th></tr></thead>
+          <thead><tr><th>AR No.</th><th>Date</th><th>Name</th><th class="numeric">Amount</th><th>Reason</th><th>SSG Officer</th><th>Documents</th></tr></thead>
           <tbody id="receiptRows"></tbody>
         </table>
         <p id="emptyLog" class="empty">Loading receipts…</p>
@@ -54,13 +53,11 @@
       </div>
       <div class="summary">
         <article class="card"><span>Receipts</span><strong id="monthCount">0</strong></article>
-        <article class="card"><span>Received</span><strong id="monthIn">₱0.00</strong></article>
-        <article class="card"><span>Given</span><strong id="monthOut">₱0.00</strong></article>
+        <article class="card"><span>Total cash movement</span><strong id="monthMovement">₱0.00</strong></article>
       </div>
-      <article class="card net-card"><span>Net for the month</span><strong id="monthNet">₱0.00</strong></article>
       <h2>By reason</h2>
       <div class="table-wrap">
-        <table class="compact"><thead><tr><th>Reason</th><th class="numeric">Count</th><th class="numeric">Received</th><th class="numeric">Given</th></tr></thead><tbody id="reasonRows"></tbody></table>
+        <table class="compact"><thead><tr><th>Reason</th><th class="numeric">Count</th><th class="numeric">Cash movement</th></tr></thead><tbody id="reasonRows"></tbody></table>
         <p id="emptyReasons" class="empty" hidden>No receipts this month.</p>
       </div>
     </section>
@@ -86,7 +83,6 @@
       <div class="form-grid">
         <label>AR No.<input id="receiptNo" required></label>
         <label>Date<input id="receiptDate" type="date" required></label>
-        <label>Type<select id="receiptType"><option value="out">Given</option><option value="in">Received</option></select></label>
         <label>Name<input id="receiptName" required></label>
         <label>Amount (₱)<input id="receiptAmount" type="number" step="0.01" min="0.01" required></label>
         <label>Reason<input id="receiptReason"></label>
